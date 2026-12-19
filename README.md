@@ -225,5 +225,4 @@ survive unchanged.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Put your name in the `LICENSE` file
-where it says `[Your Name]`.
+MIT — see [LICENSE](LICENSE).
