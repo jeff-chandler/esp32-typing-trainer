@@ -1,27 +1,29 @@
 # ESP32 Typing Trainer
 
 A typing-practice board built on a Cheap Yellow Display (CYD). It shows a
-Sentence of the Day on the 2.8" TFT, speaks it out loud, and tracks your
-words per minute and accuracy as you type it on a Bluetooth keyboard.
+Sentence of the Day on the 2.8" TFT and tracks your words per minute
+and accuracy as you type it on a Bluetooth keyboard. No speaker is
+fitted in the current build — the trainer is silent.
 
 Built with ESP-IDF v5.4.4, with Arduino 3.3.13 as an ESP-IDF component.
 
-> **Status, 2026-12-01:** the firmware builds, flashes, and the screen
-> works on a Stemedu CYD2USB board (ILI9341, verified by reading the
-> panel ID registers). Bluetooth pairing with the Logitech K810 has
-> **not yet been verified on hardware** after the latest Bluetooth fix
-> (see "Known issues"), and the speaker has not been tested yet.
-> See [What is not yet verified](#what-is-not-yet-verified).
+> **Status, 2026-12-19:** the v1.0.0 release build (built by
+> GitHub Actions, flashed from the release `.bin` files) is verified
+> on a Stemedu dual-USB CYD board (ILI9341, confirmed by reading
+> the panel ID registers): runtime WiFi setup, the Logitech K810
+> pairs, typing registers with live WPM / accuracy, and WiFi
+> fetches a fresh daily sentence. The current build is silent
+> (`USE_SPEAKER 0`) — see below.
 
 ## What it does
 
-1. On boot it picks a Sentence of the Day and shows it on the TFT.
-2. It speaks the sentence through the speaker, then waits for you to type it.
-3. Correct letters turn green, wrong letters turn red. Live WPM and
+1. On boot it fetches a fresh Sentence of the Day over WiFi (if
+   configured) and shows it on the TFT.
+2. Correct letters turn green, wrong letters turn red. Live WPM and
    accuracy show in the top bar. The timer starts on your first keystroke.
-4. When you finish, it shows your result, saves your best WPM in NVS
-   flash, and speaks the result ("good work" / "try again").
-5. `Enter` = next lesson. `Esc` = hear and retype the Sentence of the Day.
+3. When you finish, it shows your result and saves your best WPM in
+   NVS flash.
+4. `Enter` = next lesson. `Esc` = restart the Sentence of the Day.
 
 ## Hardware
 
@@ -29,9 +31,9 @@ Built with ESP-IDF v5.4.4, with Arduino 3.3.13 as an ESP-IDF component.
 |---|---|
 | Cheap Yellow Display, ESP32-2432S028R | Original ESP32 (Classic Bluetooth), 2.8" 320×240 TFT, resistive touch. The firmware hard-codes an ILI9341 panel — see the note below. |
 | Logitech K810 keyboard | Bluetooth 3.0 **Classic**, not BLE. Easy-Switch F1/F2/F3. |
-| 8 Ω, 1 W speaker, 2-pin JST 1.25 mm | The CYD has no built-in speaker. Its amp (SC8002B) drives the P4 header on GPIO26. Tested fit: Adafruit Mini Oval Speaker, product 3923, 30×20×5 mm. |
+| (Optional) 8 Ω, 1 W speaker, 2-pin JST 1.25 mm | Not used in the current build (`USE_SPEAKER 0`). The CYD amp (SC8002B) drives the P4 header on GPIO26 if you re-enable audio. |
 
-No extra amplifier is needed — the amp is already on the CYD, on GPIO26 (DAC2).
+No speaker or amplifier is needed for the current silent build.
 
 ### Panel warning: check your display chip first
 
@@ -51,13 +53,16 @@ the chip is confirmed ILI9341.
 - **WiFi first, then Bluetooth — never both at once.** WiFi and
   Classic Bluetooth share one 2.4 GHz radio. At boot the trainer
   connects to WiFi, gets the date from NTP, fetches today's quote
-  from ZenQuotes `/today` (free, no key), downloads Google Translate
-  TTS MP3s for the sentence and caches them to LittleFS, then turns
-  WiFi off and starts Classic Bluetooth. Typing itself is always
-  offline after boot.
-- **Offline fallback.** If WiFi is blank, down, or the quote/TTS
-  fetch fails, it falls back to offline Talkie speech (TI-99
-  vocabulary, ~360 words) and a rotating set of built-in sentences.
+  from ZenQuotes `/today` (free, no key) as the Sentence of the Day,
+  then turns WiFi off and starts Classic Bluetooth. Typing itself
+  is always offline after boot.
+- **Offline fallback.** If WiFi is blank, down, or the fetch fails,
+  it falls back to a rotating set of built-in sentences.
+- **Silent build.** `USE_SPEAKER 0` in `main/main.cpp` skips all
+  speech and MP3 downloads; WiFi still fetches the sentence text.
+  The Talkie / Google TTS code is still in the tree behind that flag.
+  Note the ZenQuotes sentences are inspirational quotes and can read
+  oddly as typing practice — swap the source if that bothers you.
 - **Bluetooth HID host.** Uses Espressif's `esp_hid_host` API
   (`esp_hid_gap_init` + `esp_hidh_init` + scan task), based on the
   `examples/bluetooth/esp_hid_host` example in ESP-IDF v5.4.
@@ -85,8 +90,8 @@ idf.py build
 
 The first build downloads the Arduino component and its dependencies
 from the Espressif component registry and takes several minutes.
-Later builds are incremental. The app binary is about 1.5 MB and
-fits the 3 MB app partition with roughly half free.
+Later builds are incremental. The silent app binary is about
+0.9 MB and fits the 3 MB app partition with about 70% free.
 
 ### NixOS notes
 
@@ -114,10 +119,7 @@ instructions on the screen:
 
 The board stores the credentials in flash (NVS), restarts, and
 joins your network on every boot after that. To change networks,
-power on normally and press the **BOOT** button when the screen
-prompts, within 3 seconds of boot, then repeat. (Do not hold BOOT
-while powering on — that puts the ESP32 in download mode and the
-firmware never starts.) If nobody
+hold the **BOOT** button while powering on and repeat. If nobody
 configures anything within 3 minutes, it continues offline.
 
 So a release `.bin` works as-is — no local rebuild with your
@@ -163,12 +165,11 @@ then `Scanning for K810` (or the WiFi fetch first, if configured).
 - `main/main.cpp` — trainer (display, lessons, WPM, HID queue)
 - `main/esp_hid_gap.c` / `.h` — Espressif's example GAP code, plus a
   hook that shows the pairing PIN / passkey on the TFT
-- `main/wifi_tts.h` — WiFi-first TTS cache (NTP + ZenQuotes + Google TTS)
+- `main/wifi_tts.h` — WiFi-first sentence fetch (NTP + ZenQuotes; TTS code behind `USE_SPEAKER`)
 - `main/idf_component.yml` — Arduino 3.3.13 as an IDF component
 - `components/LovyanGFX` (1.2.0), `components/Talkie`,
   `components/ESP8266Audio`, `components/ArduinoJson` (7.x) — vendored
   Arduino libraries with CMake wrappers
-- `BUILD_LOG.md` — exact commands run and build results
 
 ## Known issues fixed on real hardware
 
@@ -190,23 +191,31 @@ is compiled out without them), and `CONFIG_COMPILER_OPTIMIZATION_SIZE=y`
 event (`ESP_BT_GAP_SNIFF_SUBRATING_EVT`) is guarded out in
 `main/esp_hid_gap.c`.
 
-## What is not yet verified
+## What is verified / not yet verified
 
-- **K810 pairing** — the Bluetooth memory fix above is applied but
-  no keyboard has been paired with this build yet.
-- **Speaker / TTS sound** — no speaker test has been done. Two DAC
-  patches are untested guesses: Talkie was patched `DAC_PIN 25 → 26`
-  in `components/Talkie/src/Talkie.cpp`, and ESP8266Audio's internal
-  DAC was patched `DAC_CHANNEL_MASK_CH0 → CH1` in
-  `components/ESP8266Audio/src/AudioOutputInternalDAC.h`, because
-  the CYD amp is on GPIO26 while both libraries default to GPIO25
-  for mono output. If you hear nothing, check these first.
+Verified on hardware, 2026-12-19, using the v1.0.0 GitHub Actions
+release build flashed from the release `.bin` files:
+
+- Runtime WiFi setup (setup access point, web form, credentials
+  saved to NVS) and the daily sentence fetch over WiFi.
+- Logitech K810 pairing over Classic Bluetooth, typing with live
+  WPM / accuracy, and the display.
+
+Not yet verified:
+
+- **Speaker / TTS sound** — intentionally removed from the current
+  build (`USE_SPEAKER 0`), not tested. The DAC patches behind that
+  flag are untested guesses: Talkie `DAC_PIN 25 → 26` and
+  ESP8266Audio mono DAC `CH0 → CH1`, because the CYD amp is on
+  GPIO26 while both libraries default to GPIO25.
+- **Changing WiFi networks** — the "Press BOOT now to change WiFi"
+  prompt after boot has not been tested on hardware yet.
 - **Google TTS is unofficial** and can break or rate-limit at any
-  time; the Talkie fallback exists for exactly that case.
-- The K810's exact pairing flow (legacy PIN vs SSP passkey vs
-  numeric comparison) is unverified — the code handles all three
-  paths as far as the example does, but only a real K810 shows
-  which one fires.
+  time; it is only used if you re-enable the speaker.
+- Sentences come from a curated plain-sentence list by default
+  (`USE_CURATED_SENTENCES 1`). The optional ZenQuotes source
+  (`USE_CURATED_SENTENCES 0`) is a quote source, not a
+  typing-sentence source — expect the odd nonsensical sentence.
 
 ## Why ESP-IDF, not Arduino / PlatformIO?
 
@@ -215,8 +224,8 @@ prebuilt Bluedroid in Arduino-ESP32 3.x was built without Classic
 HID host, so `esp_bt_hid_host_*` is undefined no matter what flags
 you set. This port builds Bluedroid from source with
 `CONFIG_BT_HID_HOST_ENABLED=y`, which is the actual fix. Arduino is
-kept as a component so the display, speech, WiFi, and typing code
-survive unchanged.
+kept as a component so the display, WiFi, and typing code survive
+unchanged.
 
 ## Credits
 
@@ -225,4 +234,4 @@ survive unchanged.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). 
