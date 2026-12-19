@@ -1,0 +1,70 @@
+# ESP32 Typing Trainer (ESP-IDF) — sdkconfig defaults
+# Target: original ESP32 (CYD ESP32-2432S028R). Do not set-target to S3/C3/C6:
+# they have no Classic Bluetooth radio, and the K810 needs Classic.
+
+# --- Bluetooth: Classic HID host, built from source (this is the fix) ---
+CONFIG_BT_ENABLED=y
+CONFIG_BT_BLUEDROID_ENABLED=y
+CONFIG_BT_CLASSIC_ENABLED=y
+CONFIG_BT_BLE_ENABLED=n
+CONFIG_BT_NIMBLE_ENABLED=n
+CONFIG_BT_HID_ENABLED=y
+CONFIG_BT_HID_HOST_ENABLED=y
+# Classic-only controller mode (no BLE radio time needed)
+CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY=y
+
+# --- Arduino as an ESP-IDF component: compile all Arduino libraries ---
+# (Selective compilation would need a per-library allow-list for
+# WiFi / Preferences / LittleFS / SPI / etc. — compiling everything
+# is slower but removes a whole class of missing-symbol errors.)
+CONFIG_ARDUINO_SELECTIVE_COMPILATION=n
+CONFIG_ARDUINO_VARIANT="esp32"
+# Without this, Arduino-as-component does NOT implement app_main()
+# (cores/esp32/main.cpp is guarded by CONFIG_AUTOSTART_ARDUINO) and the
+# link fails with "undefined reference to `app_main'".
+CONFIG_AUTOSTART_ARDUINO=y
+
+# --- Flash / partitions ---
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# --- Misc ---
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+# Arduino core requires a 1000 Hz FreeRTOS tick (IDF default is 100).
+CONFIG_FREERTOS_HZ=1000
+
+# --- I2C driver conflict (boot-loop fix, found on hardware 2026-11-29) ---
+# Arduino-ESP32 3.3 links BOTH the legacy I2C driver and the new
+# driver_ng, and ESP-IDF 5.4 aborts at boot in check_i2c_driver_conflict
+# ("CONFLICT! driver_ng is not allowed to be used with this old driver",
+# during do_global_ctors, before setup() runs) unless this is set.
+# Documented fix: CONFIG_I2C_SKIP_LEGACY_CONFLICT_CHECK=y.
+# Our code uses no I2C at all — this only skips the false-positive check.
+CONFIG_I2C_SKIP_LEGACY_CONFLICT_CHECK=y
+
+# --- mbedTLS PSK (link fix, found on Jeff's laptop 2026-11-30) ---
+# WiFi TTS uses WiFiClientSecure, whose ssl_init() lives in Arduino's
+# ssl_client.cpp — but that whole file is compiled out unless a PSK
+# ciphersuite is enabled, so the link fails with
+# "undefined reference to `ssl_init(sslclient_context*)'".
+# The warning in the build log says it plainly: enable pre-shared-key
+# ciphersuites, then enable PSK based ciphersuite modes.
+CONFIG_MBEDTLS_PSK_MODES=y
+CONFIG_MBEDTLS_KEY_EXCHANGE_PSK=y
+
+# --- Compiler optimisation: size (IRAM fix, found on Jeff's laptop 2026-11-30) ---
+# After the PSK fix the link got past ssl_init and failed with
+# "iram0_0_seg overflowed by 5728 bytes". The default is -Og (DEBUG);
+# -Os (SIZE) trims IRAM/flash enough to fit. Do NOT use PERF (-O2).
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+
+# --- WiFi IRAM (runtime WiFi setup fix, 2026-12-18) ---
+# The setup access point + web form (wifi_config.h) pushed the
+# typing trainer 3,580 bytes over the IRAM limit. Moving WiFi code
+# out of IRAM into flash frees far more than that; WiFi here only
+# fetches a sentence at boot, so the speed cost does not matter.
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_ESP32_WIFI_IRAM_OPT=n
+CONFIG_ESP32_WIFI_RX_IRAM_OPT=n

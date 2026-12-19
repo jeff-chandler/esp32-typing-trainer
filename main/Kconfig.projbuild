@@ -1,0 +1,10 @@
+menu "Typing Trainer HID Configuration"
+    config EXAMPLE_SSP_ENABLED
+        bool "Secure Simple Pairing"
+        depends on BT_CLASSIC_ENABLED
+        default y
+        help
+            This enables Secure Simple Pairing. If disabled, Bluedroid
+            only supports Legacy Pairing. The K810 is a Bluetooth 3.0
+            device and supports SSP; keep this on.
+endmenu
