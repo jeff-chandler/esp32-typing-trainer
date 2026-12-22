@@ -154,16 +154,10 @@ static bool wifiDownloadTts(const String &text, const char *path) {
   if (code != 200) { http.end(); return false; }
   File f = LittleFS.open(path, "w");
   if (!f) { http.end(); return false; }
-  WiFiClient *stream = http.getStreamPtr();
-  uint8_t buf[512];
-  size_t total = 0;
-  while (http.connected() && (stream->available() || total == 0)) {
-    int n = stream->readBytes(buf, sizeof(buf));
-    if (n <= 0) break;
-    f.write(buf, n);
-    total += n;
-    if (total > 200000) break;  // sanity cap
-  }
+  // writeToStream follows Content-Length / chunked encoding, so a
+  // momentarily empty socket buffer cannot cut the MP3 short.
+  int written = http.writeToStream(&f);
+  size_t total = written > 0 ? (size_t)written : 0;
   f.close();
   http.end();
   Serial.printf("  saved %u bytes to %s\n", (unsigned)total, path);
@@ -193,7 +187,7 @@ static void wifiPlayMp3(const char *path) {
 // Call ONCE at boot, BEFORE Classic Bluetooth starts.
 // Returns true + fills outSentence if a fresh WiFi sentence was cached.
 static bool wifiCacheSentenceOfDay(const char *ssid, const char *pass,
-                                   long gmtOffset, int daylightOffset,
+                                   const char *timeZone,
                                    String &outSentence) {
   if (!ssid || !ssid[0]) return false;
   if (!LittleFS.begin(true)) { Serial.println("LittleFS mount failed"); return false; }
@@ -213,7 +207,7 @@ static bool wifiCacheSentenceOfDay(const char *ssid, const char *pass,
   Serial.println(WiFi.localIP());
 
   // True calendar date for the Sentence of the Day.
-  configTime(gmtOffset, daylightOffset, "pool.ntp.org");
+  configTzTime(timeZone, "pool.ntp.org");
   struct tm tm;
   bool ntpOk = getLocalTime(&tm, 5000);
   if (ntpOk) {

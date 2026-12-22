@@ -97,8 +97,10 @@
 // builds; leave them empty in anything you publish.
 static const char *WIFI_SSID = "";
 static const char *WIFI_PASS = "";
-static const long GMT_OFFSET_SEC = -5 * 3600;  // EST; adjust for your zone
-static const int DAYLIGHT_OFFSET_SEC = 3600;
+// POSIX timezone with US DST rules (EST5EDT: DST from the second
+// Sunday in March to the first Sunday in November). configTime()
+// with fixed offsets has no transition rules. Adjust for your zone.
+static const char *TIME_ZONE = "EST5EDT,M3.2.0,M11.1.0";
 #if USE_WIFI_TTS
 static bool wifiTtsReady = false;
 static String wifiSentenceText;
@@ -350,7 +352,7 @@ static int pickSentenceOfDay() {
       WiFi.disconnect(true);
       WiFi.mode(WIFI_OFF);
     } else {
-      configTime(GMT_OFFSET_SEC, DAYLIGHT_OFFSET_SEC, "pool.ntp.org");
+      configTzTime(TIME_ZONE, "pool.ntp.org");
       struct tm tm;
       if (getLocalTime(&tm, 5000)) {
         int idx = tm.tm_yday % count;
@@ -375,9 +377,10 @@ static void speakSentenceOfDay() {
 #if USE_WIFI_TTS && USE_SPEAKER
   if (wifiTtsReady) { wifiPlayMp3("/sotd.mp3"); return; }
 #endif
-  // Talkie word lists only cover the 9 offline SOTD sentences.
-  // A curated sentence (index >= SOTD_COUNT) has no Talkie audio.
-  if (sotdIndex >= SOTD_COUNT) return;
+  // Talkie word lists only cover the 9 offline SOTD sentences, which
+  // are not the curated ones — never speak a different sentence than
+  // the one on screen.
+  if (USE_CURATED_SENTENCES || sotdIndex >= SOTD_COUNT) return;
   for (int i = 0; i < SOTD_LEN[sotdIndex]; i++) {
     voice.say(SOTD_WORDS[sotdIndex][i]);
   }
@@ -651,8 +654,7 @@ void setup() {
     }
     if (wifiConfigResolve(WIFI_SSID, WIFI_PASS, forceSetup, ssid, pass)) {
       wifiTtsReady = wifiCacheSentenceOfDay(ssid.c_str(), pass.c_str(),
-                                            GMT_OFFSET_SEC, DAYLIGHT_OFFSET_SEC,
-                                            wifiSentenceText);
+                                            TIME_ZONE, wifiSentenceText);
     }
   }
 #endif

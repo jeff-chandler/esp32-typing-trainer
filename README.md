@@ -131,8 +131,9 @@ So a release `.bin` works as-is — no local rebuild with your
 password, and no password in the repo or the firmware. The
 `WIFI_SSID` / `WIFI_PASS` constants in `main/main.cpp` remain only
 as an override for local builds; leave them empty in anything you
-publish. `GMT_OFFSET_SEC` in the same block sets the timezone
-(default -5h, US Eastern).
+publish. `TIME_ZONE` in the same block sets the timezone as a
+POSIX TZ string with daylight-saving rules (default
+`EST5EDT,M3.2.0,M11.1.0`, US Eastern).
 
 ## Flash
 
