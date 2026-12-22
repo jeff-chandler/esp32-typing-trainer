@@ -33,11 +33,11 @@
 //      passkey the host displays.)
 //   4. Pairing is stored in NVS, so it should auto-reconnect after.
 //
-// Status: BUILT to a firmware .bin — see BUILD_LOG.md. NOT tested on
-// physical hardware with a real K810 (no CYD/K810 here): no upload,
-// pairing, or speaker test has been possible. The two DAC patches
-// (Talkie DAC_PIN 25->26; ESP8266Audio mono DAC CH0->CH1) are
-// untested guesses. Google TTS is unofficial and can break or
+// Status: v1.0.0 release build verified on hardware 2026-12-19
+// (runtime WiFi setup, K810 pairing, typing, sentence fetch).
+// Speaker/TTS remains untested: USE_SPEAKER is 0 and the two DAC
+// patches (Talkie DAC_PIN 25->26; ESP8266Audio mono DAC CH0->CH1)
+// are untested guesses. Google TTS is unofficial and can break or
 // rate-limit; the Talkie fallback is in the code.
 
 #include <Arduino.h>
@@ -344,7 +344,12 @@ static int pickSentenceOfDay() {
     WiFi.begin(ssid.c_str(), pass.c_str());
     unsigned long t0 = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - t0 < 8000) delay(200);
-    if (WiFi.status() == WL_CONNECTED) {
+    if (WiFi.status() != WL_CONNECTED) {
+      // Failed: turn WiFi fully off so it does not share the radio
+      // with Classic Bluetooth once that starts.
+      WiFi.disconnect(true);
+      WiFi.mode(WIFI_OFF);
+    } else {
       configTime(GMT_OFFSET_SEC, DAYLIGHT_OFFSET_SEC, "pool.ntp.org");
       struct tm tm;
       if (getLocalTime(&tm, 5000)) {
@@ -419,7 +424,6 @@ static bool capsLockActive = false;
 static uint8_t currentModifiers = 0;
 static String targetText;
 static String typedText;
-static int correctChars = 0;
 static unsigned long startMs = 0;
 static bool started = false;
 static bool finished = false;
@@ -428,9 +432,15 @@ static float bestWpm = 0;
 static float lastWpm = 0;
 
 static float liveWpm() {
-  if (!started || correctChars == 0) return 0;
+  if (!started) return 0;
+  // Count matches in the current typed text, so deleting and
+  // retyping a correct letter cannot inflate WPM (or the saved best).
+  int correct = 0;
+  for (int i = 0; i < (int)typedText.length() && i < (int)targetText.length(); i++)
+    if (typedText[i] == targetText[i]) correct++;
+  if (correct == 0) return 0;
   float mins = (millis() - startMs) / 60000.0f;
-  return mins <= 0 ? 0 : (correctChars / 5.0f) / mins;
+  return mins <= 0 ? 0 : (correct / 5.0f) / mins;
 }
 static float accuracy() {
   int total = typedText.length();
@@ -446,7 +456,7 @@ static void newRandomLesson() {
     if (i) targetText += ' ';
     targetText += WORDS[random(WORD_COUNT)];
   }
-  typedText = ""; correctChars = 0; started = false; finished = false; isSotdLesson = false;
+  typedText = ""; started = false; finished = false; isSotdLesson = false;
 }
 static void loadSotdLesson() {
 #if USE_WIFI_TTS
@@ -456,7 +466,7 @@ static void loadSotdLesson() {
 #else
   targetText = USE_CURATED_SENTENCES ? CURATED_SENTENCES[sotdIndex] : SOTD_TEXT[sotdIndex];
 #endif
-  typedText = ""; correctChars = 0; started = false; finished = false; isSotdLesson = true;
+  typedText = ""; started = false; finished = false; isSotdLesson = true;
 }
 static void finishLesson() {
   finished = true;
@@ -510,13 +520,22 @@ static void drawScreen() {
   // Phase + target text
   tft.setTextSize(1); tft.setTextColor(TFT_CYAN, TFT_BLACK);
   tft.setCursor(8, 30);
-  tft.print(isSotdLesson ? "SENTENCE OF THE DAY — listen, then type it:" : "TYPE IT:");
+  tft.print(isSotdLesson ? "SENTENCE OF THE DAY - type it:" : "TYPE IT:");
   const int CHARS_PER_LINE = 26, LINE_H = 28;
   int y = 48;
   tft.setTextSize(2);
-  for (int line = 0; line * CHARS_PER_LINE < (int)targetText.length(); line++) {
-    int start = line * CHARS_PER_LINE;
-    int len = min(CHARS_PER_LINE, (int)targetText.length() - start);
+  // Wrap on word boundaries: break at the last space that fits, so
+  // words are not split across lines. A word longer than a line is
+  // hard-broken. Segment indices map straight into targetText.
+  for (int start = 0; start < (int)targetText.length(); ) {
+    int remaining = (int)targetText.length() - start;
+    int len = min(CHARS_PER_LINE, remaining);
+    if (remaining > CHARS_PER_LINE) {
+      int brk = -1;
+      for (int i = 0; i < CHARS_PER_LINE; i++)
+        if (targetText[start + i] == ' ') brk = i;
+      if (brk > 0) len = brk + 1;  // keep the trailing space on this line
+    }
     for (int i = 0; i < len; i++) {
       int idx = start + i;
       uint16_t col = TFT_WHITE;
@@ -528,11 +547,12 @@ static void drawScreen() {
       if (idx == (int)typedText.length()) tft.drawFastHLine(8 + i * 12, y + 18, 10, TFT_YELLOW);
     }
     y += LINE_H;
+    start += len;
   }
   tft.drawFastHLine(0, 185, 320, TFT_DARKGREY);
   tft.setTextSize(1); tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
   tft.setCursor(8, 195); tft.print("Typed: "); tft.print(typedText);
-  tft.setCursor(8, 215); tft.print("Enter = next   Esc = replay sentence   Backspace = fix");
+  tft.setCursor(8, 215); tft.print("Enter=next  Esc=replay  Bksp=fix");
 }
 
 // ---- key handling (from Classic HID queue) ----------------------------
@@ -565,7 +585,6 @@ static void handleKeyPress(uint8_t key, uint8_t mods) {
   if (c == 0) return;
   if ((int)typedText.length() >= (int)targetText.length()) return;
   if (!started) { started = true; startMs = millis(); }
-  if (c == targetText[typedText.length()]) correctChars++;
   typedText += c;
   Serial.print(c);
   if ((int)typedText.length() >= (int)targetText.length()) {
