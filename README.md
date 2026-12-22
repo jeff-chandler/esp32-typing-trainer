@@ -52,17 +52,19 @@ the chip is confirmed ILI9341.
 
 - **WiFi first, then Bluetooth — never both at once.** WiFi and
   Classic Bluetooth share one 2.4 GHz radio. At boot the trainer
-  connects to WiFi, gets the date from NTP, fetches today's quote
-  from ZenQuotes `/today` (free, no key) as the Sentence of the Day,
-  then turns WiFi off and starts Classic Bluetooth. Typing itself
-  is always offline after boot.
+  connects to WiFi and gets the date from NTP, which picks today's
+  sentence from a curated plain-sentence list
+  (`USE_CURATED_SENTENCES 1`, the default), then turns WiFi off and
+  starts Classic Bluetooth. Typing itself is always offline after
+  boot. With `USE_CURATED_SENTENCES 0` it instead fetches a quote
+  from ZenQuotes `/today` (free, no key), filtered to plain single
+  sentences.
 - **Offline fallback.** If WiFi is blank, down, or the fetch fails,
   it falls back to a rotating set of built-in sentences.
 - **Silent build.** `USE_SPEAKER 0` in `main/main.cpp` skips all
-  speech and MP3 downloads; WiFi still fetches the sentence text.
-  The Talkie / Google TTS code is still in the tree behind that flag.
-  Note the ZenQuotes sentences are inspirational quotes and can read
-  oddly as typing practice — swap the source if that bothers you.
+  speech and MP3 downloads; WiFi still provides the date that picks
+  the daily sentence. The Talkie / Google TTS code is still in the
+  tree behind that flag.
 - **Bluetooth HID host.** Uses Espressif's `esp_hid_host` API
   (`esp_hid_gap_init` + `esp_hidh_init` + scan task), based on the
   `examples/bluetooth/esp_hid_host` example in ESP-IDF v5.4.
@@ -119,8 +121,11 @@ instructions on the screen:
 
 The board stores the credentials in flash (NVS), restarts, and
 joins your network on every boot after that. To change networks,
-hold the **BOOT** button while powering on and repeat. If nobody
-configures anything within 3 minutes, it continues offline.
+power on normally and press the **BOOT** button when the screen
+prompts, within 3 seconds of boot, then repeat. (Do not hold BOOT
+while powering on — that puts the ESP32 in download mode and the
+firmware never starts.) If nobody configures anything within
+3 minutes, it continues offline.
 
 So a release `.bin` works as-is — no local rebuild with your
 password, and no password in the repo or the firmware. The
@@ -165,7 +170,7 @@ then `Scanning for K810` (or the WiFi fetch first, if configured).
 - `main/main.cpp` — trainer (display, lessons, WPM, HID queue)
 - `main/esp_hid_gap.c` / `.h` — Espressif's example GAP code, plus a
   hook that shows the pairing PIN / passkey on the TFT
-- `main/wifi_tts.h` — WiFi-first sentence fetch (NTP + ZenQuotes; TTS code behind `USE_SPEAKER`)
+- `main/wifi_tts.h` — WiFi-first daily sentence (NTP date + curated list; optional ZenQuotes; TTS code behind `USE_SPEAKER`)
 - `main/idf_component.yml` — Arduino 3.3.13 as an IDF component
 - `components/LovyanGFX` (1.2.0), `components/Talkie`,
   `components/ESP8266Audio`, `components/ArduinoJson` (7.x) — vendored
@@ -234,4 +239,9 @@ unchanged.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). 
+GNU General Public License v3.0 — see [LICENSE](LICENSE).
+
+This project vendors and links Talkie and ESP8266Audio, which are
+GPLv3, so the project as a whole is distributed under GPL-3.0.
+Vendored components under `components/` retain their own license
+notices in their source files.
