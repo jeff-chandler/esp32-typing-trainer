@@ -150,14 +150,51 @@ work with USB-C to USB-C cables.
 Watch the log at 115200 baud. You should see the trainer banner,
 then `Scanning for K810` (or the WiFi fetch first, if configured).
 
+### Flashing a release `.bin`
+
+For a normal update on a board already running this project, flash
+**only the app bin** at `0x10000`. That leaves NVS and LittleFS
+alone, so saved WiFi credentials, best WPM, and the paired keyboard
+survive:
+
+```bash
+esptool --chip esp32 --port /dev/ttyUSB0 write-flash \
+  0x10000 esp32-typing-trainer-vX.Y.Z.bin
+```
+
+Flash **all three** release files — bootloader at `0x1000`,
+partition table at `0x8000`, app at `0x10000` — on a new or erased
+board, or whenever `partitions.csv` changed since the last flash
+(new sizes, offsets, or labels only take effect with the new
+partition table):
+
+```bash
+esptool --chip esp32 --port /dev/ttyUSB0 write-flash \
+  0x1000 bootloader.bin 0x8000 partition-table.bin \
+  0x10000 esp32-typing-trainer-vX.Y.Z.bin
+```
+
+Flashing all three when only the app changed is harmless — the
+bootloader and partition table are rewritten with identical
+contents and saved settings still survive. The mistake to avoid is
+the reverse: app-only after a partition change leaves the old
+layout in place.
+
 ## Pair the K810
 
 1. **Forget the K810 on your phone / PC first**, or it will not
    connect to the ESP32. Pick one Easy-Switch slot just for the
    trainer (say F1) and stick to it.
-2. On the K810: press the Bluetooth connect button on the bottom,
-   then press F1. Its light blinks fast — it is discoverable.
-3. Power the CYD. It scans for "Logitech K810" and connects.
+2. Power the CYD and wait for the "Put K810 in pairing mode"
+   screen. Boot does WiFi and NTP first and only then starts the
+   Bluetooth scan, so the keyboard comes second — put it in
+   pairing mode too early and its pairing window can expire
+   before the scan runs, leaving the screen stuck on "searching".
+3. On the K810: press the Bluetooth connect button on the bottom,
+   then press F1. Its light blinks fast — it is discoverable, and
+   the trainer scans for "Logitech K810" and connects. If it sits
+   on "searching", re-trigger pairing mode on the keyboard, or
+   restart the board and repeat from step 2.
 4. **If a PIN / passkey is needed:** the TFT shows the code. Type
    that code **on the K810 itself**, then press Enter on the K810.
    Legacy pairing uses the fixed PIN `1234`; Secure Simple Pairing
@@ -189,6 +226,7 @@ re-discover them.
 | 2026-11-30 | App runs, screen stays dark: `spi_bus_initialize: no support changing io default level` | LovyanGFX fills the SPI bus config with all-ones, setting IDF 5.4's new `data_io_default_level` to 0xFFFFFFFF, which IDF rejects | In `components/LovyanGFX/.../common.cpp`, after the `memset(&buscfg, ~0u, ...)`, add `buscfg.data_io_default_level = 0;` |
 | 2026-12-01 | Boot loop at Bluetooth init: `esp_bt_controller_init failed: 259` | Arduino's `initArduino()` frees Classic Bluetooth memory at boot because no library has claimed it | `#include "esp32-hal-alloc-bt-classic-mem.h"` in `main/main.cpp` — its constructor tells Arduino Classic BT is in use |
 | 2026-12-01 | WiFi TTS never runs; always falls back to Talkie: `partition "spiffs" could not be found` | `partitions.csv` labelled the LittleFS partition `littlefs`, but Arduino LittleFS looks up the label `spiffs` | Rename the partition label to `spiffs` in `partitions.csv` (offset/size unchanged) |
+| 2026-12-21 | K810 will not pair; screen sits on "Put K810 in pairing mode" / "searching" | Keyboard was put in pairing mode before the board booted, and its pairing window expired during the WiFi-first boot, before the Bluetooth scan started | Power the board first, wait for the pairing screen, then put the K810 in pairing mode; restart the board if it is already stuck |
 
 Build fixes also applied in `sdkconfig.defaults`: `CONFIG_MBEDTLS_PSK_MODES=y`
 plus `CONFIG_MBEDTLS_KEY_EXCHANGE_PSK=y` (WiFiClientSecure's `ssl_init`
@@ -216,6 +254,10 @@ Not yet verified:
   GPIO26 while both libraries default to GPIO25.
 - **Changing WiFi networks** — the "Press BOOT now to change WiFi"
   prompt after boot has not been tested on hardware yet.
+- **Incremental typing redraw** — keystrokes now redraw only the
+  changed character, cursor, and top bar instead of clearing the
+  whole screen (which flickered). Compiled clean; cursor tracking
+  across line breaks and backspace still need a hardware check.
 - **Google TTS is unofficial** and can break or rate-limit at any
   time; it is only used if you re-enable the speaker.
 - Sentences come from a curated plain-sentence list by default

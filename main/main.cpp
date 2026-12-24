@@ -479,8 +479,13 @@ static void finishLesson() {
 }
 
 // ---- drawing ---------------------------------------------------------
-static void drawScreen() {
-  tft.fillScreen(TFT_BLACK);
+// Full redraws (fillScreen) flicker, so typing updates only the
+// characters that changed plus the top bar. drawScreen() is for
+// state changes: connect, PIN, new lesson, finished.
+static bool typingScreenActive = false;
+static void drawScreen();
+
+static void drawTopBar() {
   tft.setTextSize(1);
   tft.fillRect(0, 0, 320, 22, TFT_DARKGREY);
   tft.setTextColor(TFT_WHITE, TFT_DARKGREY);
@@ -490,6 +495,67 @@ static void drawScreen() {
   tft.printf("WPM %.0f  ACC %.0f%%", liveWpm(), accuracy());
   tft.setCursor(272, 7);
   tft.printf("BEST %.0f", bestWpm);
+}
+
+// Position of targetText[idx] under the word-wrap layout, or false
+// if idx is past the end.
+static bool charPosition(int idx, int &x, int &y) {
+  const int CHARS_PER_LINE = 26, LINE_H = 28;
+  y = 48;
+  for (int start = 0; start < (int)targetText.length(); ) {
+    int remaining = (int)targetText.length() - start;
+    int len = min(CHARS_PER_LINE, remaining);
+    if (remaining > CHARS_PER_LINE) {
+      int brk = -1;
+      for (int i = 0; i < CHARS_PER_LINE; i++)
+        if (targetText[start + i] == ' ') brk = i;
+      if (brk > 0) len = brk + 1;
+    }
+    if (idx >= start && idx < start + len) {
+      x = 8 + (idx - start) * 12;
+      return true;
+    }
+    y += LINE_H;
+    start += len;
+  }
+  return false;
+}
+
+static void drawCharAt(int idx) {
+  int x, y;
+  if (!charPosition(idx, x, y)) return;
+  tft.fillRect(x, y, 12, 22, TFT_BLACK);  // glyph cell + cursor line
+  uint16_t col = TFT_WHITE;
+  if (idx < (int)typedText.length())
+    col = (typedText[idx] == targetText[idx]) ? TFT_GREEN : TFT_RED;
+  tft.setTextSize(2);
+  tft.setTextColor(col, TFT_BLACK);
+  tft.setCursor(x, y);
+  tft.print(targetText[idx]);
+  if (idx == (int)typedText.length())
+    tft.drawFastHLine(x, y + 18, 10, TFT_YELLOW);
+}
+
+// Incremental update after a keystroke changed typedText from
+// prevLen to its current length: redraw only the affected
+// characters (the typed one and the cursor), the top bar, and the
+// "Typed:" line. No fillScreen, so no flicker.
+static void updateTyping(int prevLen) {
+  if (!typingScreenActive || finished || !btConnected) { drawScreen(); return; }
+  int cur = (int)typedText.length();
+  int lo = min(prevLen, cur), hi = max(prevLen, cur);
+  for (int idx = lo; idx <= hi && idx < (int)targetText.length(); idx++)
+    drawCharAt(idx);
+  drawTopBar();
+  tft.fillRect(8, 195, 304, 10, TFT_BLACK);
+  tft.setTextSize(1); tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+  tft.setCursor(8, 195); tft.print("Typed: "); tft.print(typedText);
+}
+
+static void drawScreen() {
+  typingScreenActive = false;
+  tft.fillScreen(TFT_BLACK);
+  drawTopBar();
 
   if (g_pin_ready && g_pin_to_show[0] && !btConnected) {
     tft.setTextSize(2); tft.setTextColor(TFT_YELLOW, TFT_BLACK);
@@ -556,6 +622,7 @@ static void drawScreen() {
   tft.setTextSize(1); tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
   tft.setCursor(8, 195); tft.print("Typed: "); tft.print(typedText);
   tft.setCursor(8, 215); tft.print("Enter=next  Esc=replay  Bksp=fix");
+  typingScreenActive = true;
 }
 
 // ---- key handling (from Classic HID queue) ----------------------------
@@ -572,8 +639,9 @@ static void handleKeyPress(uint8_t key, uint8_t mods) {
     return;
   }
   if (key == HID_KEY_BACKSPACE) {
+    int prevLen = (int)typedText.length();
     if (typedText.length() > 0) typedText.remove(typedText.length() - 1);
-    drawScreen(); return;
+    updateTyping(prevLen); return;
   }
   if (key == HID_KEY_ENTER) {
     if ((int)typedText.length() >= (int)targetText.length()) {
@@ -588,11 +656,12 @@ static void handleKeyPress(uint8_t key, uint8_t mods) {
   if (c == 0) return;
   if ((int)typedText.length() >= (int)targetText.length()) return;
   if (!started) { started = true; startMs = millis(); }
+  int prevLen = (int)typedText.length();
   typedText += c;
   Serial.print(c);
   if ((int)typedText.length() >= (int)targetText.length()) {
     finishLesson(); drawScreen(); speakResult(lastWpm, accuracy());
-  } else drawScreen();
+  } else updateTyping(prevLen);
 }
 
 void setup() {
@@ -690,7 +759,8 @@ void loop() {
   if (btConnected != wasConn) { wasConn = btConnected; if (btConnected) g_pin_ready = false; drawScreen(); }
   if ((g_pin_ready && g_pin_to_show[0]) != wasPin) { wasPin = g_pin_ready && g_pin_to_show[0]; drawScreen(); }
   if (started && !finished && millis() - lastRefresh > 1000) {
-    lastRefresh = millis(); drawScreen();
+    lastRefresh = millis();
+    if (typingScreenActive) drawTopBar(); else drawScreen();
   }
   delay(10);
 }
